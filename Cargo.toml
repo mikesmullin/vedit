@@ -1,0 +1,19 @@
+[package]
+name = "vedit"
+version = "0.2.0"
+edition = "2021"
+description = "Frame-accurate MIDI jog wheel video cutter"
+
+[dependencies]
+anyhow = "1"
+font8x8 = "0.3"
+midir = "0.10"
+sdl2 = "0.39"
+tempfile = "3"
+turbojpeg = { version = "1.6", default-features = false, features = ["pkg-config"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libpulse-binding = "2"
+libpulse-simple-binding = "2"
