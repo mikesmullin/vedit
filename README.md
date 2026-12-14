@@ -4,6 +4,8 @@ Cut a single MP4 with a pair of DJ jog wheels. Spin the left wheel to find a sce
 
 VEdit is a Rust desktop editor built for the Hercules DJControl Starlight. A keyboard and mouse work on their own. The original recording stays untouched.
 
+https://github.com/user-attachments/assets/97cdd569-9067-4034-9b7d-a0dca387fa21
+
 ## Install and run
 
 On Arch Linux, install the build and playback dependencies, then run Cargo from the repository root.
