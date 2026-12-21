@@ -22,7 +22,7 @@ The Linux build uses SDL2 for the window, TurboJPEG for preview frames, ALSA for
 
 ## Make your first cut
 
-1. **Find the start.** Jog to the first unwanted frame. Press **Space** or **Cue**. A yellow flag shows the starting frame.
+1. **Find the start.** Jog to the first unwanted frame. Press **Space** or **Cue**. You can also press **Space** during playback to pause and start a range at the current frame. A yellow flag shows the starting frame.
 2. **Find the end.** Jog to the first frame you want to keep after the cut. Press **Space** or **Cue** again. Repeat for each section.
 3. **Check the join.** Jog back a little and press **P**. Playback skips the marked picture and sound together. Pause to jog through the original material again.
 4. **Save your work.** Press **S** to save the editing session. Reopen the same MP4 to resume.

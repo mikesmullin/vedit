@@ -549,10 +549,17 @@ fn main() -> Result<()> {
                     }
                 }
                 Action::Space | Action::Mark if cache.len() > 0 => {
-                    if let (Action::Space, Some(range)) = (action, &selection) {
+                    if let (Action::Space, Some(range)) = (&action, &selection) {
                         edited |= cuts.mark_selection(range);
                         status = format!("Marked F {} to F {}.", range.start, range.end);
                         continue;
+                    }
+                    if action == Action::Space && cuts.pending.is_none() && playing.is_some() {
+                        playing = None;
+                        jog = None;
+                        if let Some(a) = &mut audio {
+                            a.stop();
+                        }
                     }
                     cuts.mark(at);
                     status = if let Some(start) = cuts.pending {
