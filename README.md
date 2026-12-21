@@ -40,11 +40,13 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 | Jog 10 frames | Shift + ← / → or Shift + H / L | Left wheel |
 | Jog 100 frames | Scroll up to advance, down to rewind | |
 | Zoom around the playhead | Ctrl + scroll | Ctrl + either wheel |
-| Fit the whole recording | 0 | |
+| Fit the whole recording | Top-row 0 | |
 | Jump to the start or end of available footage | Home / End | |
+| Jump to the first or last picture | Numpad 0 / 9 | |
+| Jump to 1/9 through 8/9 of the available frames | Numpad 1–8 | |
 | Begin or finish a range | Space | Cue on either deck |
 | Preview or pause | P or Enter | Play on either deck |
-| Set preview speed to 1×, 2×, or 3× | 1, 2, or 3 | |
+| Set preview speed to 1×, 2×, or 3× | Top-row 1, 2, or 3 | |
 | Slow down or speed up by 0.25× | Ctrl + − / Ctrl + + | |
 | Pause and step one source frame backward or forward | `,` / `.` | |
 | Cancel an unfinished range | Esc | |
@@ -55,6 +57,8 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 | Quit without saving further changes | Q | |
 
 **Preview speed** starts at 1× and stays selected across pauses. The header shows the current speed. Ctrl + − and Ctrl + + stop at 0× and 10× without wrapping. Ctrl + = also speeds up playback. At 0×, **HOLD** freezes the picture and silences the audio. Raise the speed to continue. Speed changes affect only preview playback and leave the exported video unchanged.
+
+**Numpad jumps** use the number of source frames cached so far. For keys 1–8, VEdit rounds `frame_count × digit / 9` down to a whole frame. For example, with 900 frames, Numpad 6 jumps to frame 600 and Numpad 9 jumps to frame 899.
 
 **Paused jogging** plays a short audio snippet from each frame, reversed when you jog backward. **Jogging during playback** seeks and continues playing forward. If you land in a section omitted from the preview, playback advances to the next retained section.
 

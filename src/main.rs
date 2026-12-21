@@ -35,6 +35,7 @@ use timeline::Cuts;
 enum Action {
     Jog(i32),
     Step(i32),
+    Jump(usize),
     SetSpeed(Speed),
     AdjustSpeed(i8),
     Zoom(i32),
@@ -57,6 +58,11 @@ fn wheel_action(steps: i32, mods: Mod, frames: i32) -> Action {
     }
 }
 
+fn jump_frame(frame_count: usize, digit: usize) -> usize {
+    // Numpad 9 lands on the final picture, before End's exclusive boundary.
+    (frame_count * digit / 9).min(frame_count.saturating_sub(1))
+}
+
 fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
     let ctrl = mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
     let step = if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) {
@@ -73,9 +79,19 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
         K::Equals | K::Plus | K::KpPlus if ctrl => Action::AdjustSpeed(1),
         _ if repeat => return None,
         K::Num0 => Action::Zoom(i32::MIN),
-        K::Num1 | K::Kp1 => Action::SetSpeed(Speed::NORMAL),
-        K::Num2 | K::Kp2 => Action::SetSpeed(Speed::DOUBLE),
-        K::Num3 | K::Kp3 => Action::SetSpeed(Speed::TRIPLE),
+        K::Num1 => Action::SetSpeed(Speed::NORMAL),
+        K::Num2 => Action::SetSpeed(Speed::DOUBLE),
+        K::Num3 => Action::SetSpeed(Speed::TRIPLE),
+        K::Kp0 => Action::Jump(0),
+        K::Kp1 => Action::Jump(1),
+        K::Kp2 => Action::Jump(2),
+        K::Kp3 => Action::Jump(3),
+        K::Kp4 => Action::Jump(4),
+        K::Kp5 => Action::Jump(5),
+        K::Kp6 => Action::Jump(6),
+        K::Kp7 => Action::Jump(7),
+        K::Kp8 => Action::Jump(8),
+        K::Kp9 => Action::Jump(9),
         K::Home => Action::Jog(i32::MIN),
         K::End => Action::Jog(i32::MAX),
         K::Space => Action::Mark,
@@ -88,6 +104,30 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
         K::Q => Action::Quit,
         _ => return None,
     })
+}
+
+#[test]
+fn numpad_jumps_by_ninths() {
+    for (k, frame) in [
+        (K::Kp0, 0),
+        (K::Kp1, 11),
+        (K::Kp2, 22),
+        (K::Kp3, 33),
+        (K::Kp4, 44),
+        (K::Kp5, 56),
+        (K::Kp6, 67),
+        (K::Kp7, 78),
+        (K::Kp8, 89),
+        (K::Kp9, 100),
+    ] {
+        let Some(Action::Jump(digit)) = key(k, Mod::NUMMOD, false) else {
+            panic!("Expected a jump for {k:?}");
+        };
+        assert_eq!(jump_frame(101, digit), frame);
+        assert_eq!(jump_frame(1, digit), 0);
+        assert_eq!(jump_frame(0, digit), 0);
+        assert_eq!(key(k, Mod::NOMOD, true), None);
+    }
 }
 
 #[test]
@@ -343,6 +383,12 @@ fn main() -> Result<()> {
                 Action::Zoom(steps) => zoom.update(steps, cache.time(at), cache.duration()),
                 Action::SetSpeed(preset) => speed = preset,
                 Action::AdjustSpeed(steps) => speed = speed.adjust(steps),
+                Action::Jump(digit) if cache.len() > 0 => {
+                    let target = jump_frame(cache.len(), digit);
+                    finished = false;
+                    jog = Some(target < at);
+                    at = target;
+                }
                 Action::Step(delta) | Action::Jog(delta) => {
                     if matches!(action, Action::Step(_)) && playing.take().is_some() {
                         if let Some(a) = &mut audio {
