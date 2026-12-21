@@ -46,7 +46,7 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 | Jump to 1/9 through 8/9 of the available frames | Numpad 1–8 | |
 | Begin or finish a range | Space | Cue on either deck |
 | Preview or pause | P or Enter | Play on either deck |
-| Set preview speed to 1×, 2×, or 3× | Top-row 1, 2, or 3 | |
+| Set preview speed to 1×, 2×, 3×, or 4× | Top-row 1–4 | |
 | Slow down or speed up by 0.25× | Ctrl + − / Ctrl + + | |
 | Pause and step one source frame backward or forward | `,` / `.` | |
 | Cancel an unfinished range | Esc | |

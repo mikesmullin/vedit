@@ -12,6 +12,7 @@ impl Speed {
     pub const NORMAL: Self = Self(4);
     pub const DOUBLE: Self = Self(8);
     pub const TRIPLE: Self = Self(12);
+    pub const QUADRUPLE: Self = Self(16);
     pub const HOLD: Self = Self(0);
 
     pub fn adjust(self, steps: i8) -> Self {

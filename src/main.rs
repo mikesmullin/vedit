@@ -82,6 +82,7 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
         K::Num1 => Action::SetSpeed(Speed::NORMAL),
         K::Num2 => Action::SetSpeed(Speed::DOUBLE),
         K::Num3 => Action::SetSpeed(Speed::TRIPLE),
+        K::Num4 => Action::SetSpeed(Speed::QUADRUPLE),
         K::Kp0 => Action::Jump(0),
         K::Kp1 => Action::Jump(1),
         K::Kp2 => Action::Jump(2),
@@ -136,9 +137,11 @@ fn preview_shortcuts() {
         (K::Num1, Speed::NORMAL),
         (K::Num2, Speed::DOUBLE),
         (K::Num3, Speed::TRIPLE),
+        (K::Num4, Speed::QUADRUPLE),
     ] {
         assert_eq!(key(k, Mod::NOMOD, false), Some(Action::SetSpeed(rate)));
     }
+    assert_eq!(Speed::QUADRUPLE.factor(), 4.0);
     for k in [K::Plus, K::Equals, K::KpPlus] {
         assert_eq!(key(k, Mod::NOMOD, false), None);
         assert_eq!(

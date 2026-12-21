@@ -353,7 +353,7 @@ impl View<'_> {
             "Start"
         };
         let controls = if self.playing {
-            "P Pause  1/2/3x  CTRL +/- 0.25x"
+            "P Pause  1-4x  CTRL +/- 0.25x"
         } else {
             "P Play  Arrows Step  SHIFT x10"
         };
