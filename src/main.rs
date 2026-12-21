@@ -15,6 +15,7 @@ use anyhow::Context;
 use anyhow::{anyhow, ensure, Result};
 use audio::Sound;
 use media::{Cache, Source};
+use preview::{Clock, Speed};
 use sdl2::{
     event::Event,
     keyboard::{Keycode as K, Mod},
@@ -33,6 +34,9 @@ use timeline::Cuts;
 #[derive(Debug, PartialEq)]
 enum Action {
     Jog(i32),
+    Step(i32),
+    SetSpeed(Speed),
+    AdjustSpeed(i8),
     Zoom(i32),
     Mark,
     Play,
@@ -54,6 +58,7 @@ fn wheel_action(steps: i32, mods: Mod, frames: i32) -> Action {
 }
 
 fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
+    let ctrl = mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
     let step = if mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD) {
         10
     } else {
@@ -62,8 +67,15 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
     Some(match k {
         K::Left | K::H => Action::Jog(-step),
         K::Right | K::L => Action::Jog(step),
+        K::Comma => Action::Step(-1),
+        K::Period => Action::Step(1),
+        K::Minus | K::KpMinus if ctrl => Action::AdjustSpeed(-1),
+        K::Equals | K::Plus | K::KpPlus if ctrl => Action::AdjustSpeed(1),
         _ if repeat => return None,
         K::Num0 => Action::Zoom(i32::MIN),
+        K::Num1 | K::Kp1 => Action::SetSpeed(Speed::NORMAL),
+        K::Num2 | K::Kp2 => Action::SetSpeed(Speed::DOUBLE),
+        K::Num3 | K::Kp3 => Action::SetSpeed(Speed::TRIPLE),
         K::Home => Action::Jog(i32::MIN),
         K::End => Action::Jog(i32::MAX),
         K::Space => Action::Mark,
@@ -76,6 +88,34 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
         K::Q => Action::Quit,
         _ => return None,
     })
+}
+
+#[test]
+fn preview_shortcuts() {
+    for (k, rate) in [
+        (K::Num1, Speed::NORMAL),
+        (K::Num2, Speed::DOUBLE),
+        (K::Num3, Speed::TRIPLE),
+    ] {
+        assert_eq!(key(k, Mod::NOMOD, false), Some(Action::SetSpeed(rate)));
+    }
+    for k in [K::Plus, K::Equals, K::KpPlus] {
+        assert_eq!(key(k, Mod::NOMOD, false), None);
+        assert_eq!(
+            key(k, Mod::LCTRLMOD | Mod::LSHIFTMOD, false),
+            Some(Action::AdjustSpeed(1))
+        );
+    }
+    for k in [K::Minus, K::KpMinus] {
+        assert_eq!(key(k, Mod::NOMOD, false), None);
+        assert_eq!(key(k, Mod::RCTRLMOD, true), Some(Action::AdjustSpeed(-1)));
+    }
+    assert_eq!(key(K::Comma, Mod::NOMOD, false), Some(Action::Step(-1)));
+    assert_eq!(key(K::Period, Mod::LSHIFTMOD, true), Some(Action::Step(1)));
+    assert_eq!(
+        key(K::Num0, Mod::NOMOD, false),
+        Some(Action::Zoom(i32::MIN))
+    );
 }
 
 fn available_output(path: &Path) -> Result<PathBuf> {
@@ -173,7 +213,8 @@ fn main() -> Result<()> {
     let mut at = 0usize;
     let mut preview = preview::Preview::default();
     let mut finished = false;
-    let mut playing: Option<(Instant, u64)> = None;
+    let mut playing: Option<Clock> = None;
+    let mut speed = Speed::NORMAL;
     let mut export: Option<thread::JoinHandle<Result<()>>> = None;
     let mut status = if let Some(session) = &resume {
         format!(
@@ -231,8 +272,9 @@ fn main() -> Result<()> {
             };
             dirty = true;
         }
-        if let Some((start, base)) = playing {
-            let position = base + start.elapsed().as_micros() as u64;
+        let now = Instant::now();
+        if let Some(clock) = playing {
+            let position = clock.position(now);
             if let Some(source) = preview.video.source(position) {
                 at = cache.at(source.start);
             } else if cache.done || (keep && !cuts.marks.is_empty()) {
@@ -245,7 +287,7 @@ fn main() -> Result<()> {
                 }
                 dirty = true;
             } else {
-                playing = Some((Instant::now(), preview.video.duration));
+                playing = Some(Clock::new(now, preview.video.duration, speed));
             }
         }
         // Pump keyboard state before interpreting queued MIDI ticks.
@@ -283,6 +325,7 @@ fn main() -> Result<()> {
         }
         // Apply every tick and mark in order, then render only the final target.
         let previous_window = zoom.window;
+        let previous_speed = speed;
         let mut edited = false;
         let mut starting = false;
         for action in actions {
@@ -298,7 +341,14 @@ fn main() -> Result<()> {
                     status = "Export in progress. Wait for completion before quitting.".into();
                 }
                 Action::Zoom(steps) => zoom.update(steps, cache.time(at), cache.duration()),
-                Action::Jog(delta) => {
+                Action::SetSpeed(preset) => speed = preset,
+                Action::AdjustSpeed(steps) => speed = speed.adjust(steps),
+                Action::Step(delta) | Action::Jog(delta) => {
+                    if matches!(action, Action::Step(_)) && playing.take().is_some() {
+                        if let Some(a) = &mut audio {
+                            a.stop();
+                        }
+                    }
                     finished = false;
                     let old = at;
                     at = at.saturating_add_signed(delta as isize).min(cache.limit());
@@ -317,7 +367,7 @@ fn main() -> Result<()> {
                         }
                         finished = false;
                         starting = true;
-                        playing = Some((Instant::now(), 0));
+                        playing = Some(Clock::new(now, 0, speed));
                     }
                 }
                 Action::Mark if cache.len() > 0 => {
@@ -402,7 +452,7 @@ fn main() -> Result<()> {
             }
             if let Some(source) = preview.video.source(position) {
                 at = cache.at(source.start);
-                playing = Some((Instant::now(), position));
+                playing = Some(Clock::new(Instant::now(), position, speed));
             } else {
                 playing = None;
                 if let Some(end) = preview.end_cursor {
@@ -412,12 +462,20 @@ fn main() -> Result<()> {
                     status = "Nothing to preview. All frames are marked for removal.".into();
                 }
             }
+        } else if speed != previous_speed {
+            if let Some(clock) = &mut playing {
+                clock.change_speed(now, speed);
+                if let Some(a) = &mut audio {
+                    a.stop();
+                }
+            }
         }
-        if let (Some((start, base)), Some(a)) = (playing, &mut audio) {
+        if let (Some(clock), Some(a)) = (playing, &mut audio) {
             a.play(
                 &mut cache,
                 &preview.audio,
-                base + start.elapsed().as_micros() as u64,
+                clock.position(Instant::now()),
+                speed,
             )?;
         }
         zoom.update(0, cache.time(at), cache.duration());
@@ -463,6 +521,7 @@ fn main() -> Result<()> {
                 window,
                 at,
                 playing: playing.is_some(),
+                speed,
                 finished,
                 keep,
                 cuts: &cuts,

@@ -44,12 +44,17 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 | Jump to the start or end of available footage | Home / End | |
 | Begin or finish a range | Space | Cue on either deck |
 | Preview or pause | P or Enter | Play on either deck |
+| Set preview speed to 1×, 2×, or 3× | 1, 2, or 3 | |
+| Slow down or speed up by 0.25× | Ctrl + − / Ctrl + + | |
+| Pause and step one source frame backward or forward | `,` / `.` | |
 | Cancel an unfinished range | Esc | |
 | Remove the mark under the playhead | R | |
 | Cancel a pending mark or undo the last edit | U or Backspace | |
 | Save the session | S | |
 | Export an MP4 | E | Sync on either deck |
 | Quit without saving further changes | Q | |
+
+**Preview speed** starts at 1× and stays selected across pauses. The header shows the current speed. Ctrl + − and Ctrl + + stop at 0× and 10× without wrapping. Ctrl + = also speeds up playback. At 0×, **HOLD** freezes the picture and silences the audio. Raise the speed to continue. Speed changes affect only preview playback and leave the exported video unchanged.
 
 **Paused jogging** plays a short audio snippet from each frame, reversed when you jog backward. **Jogging during playback** seeks and continues playing forward. If you land in a section omitted from the preview, playback advances to the next retained section.
 

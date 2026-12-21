@@ -2,7 +2,78 @@ use crate::{
     media::{sample, Cache},
     timeline::Cuts,
 };
-use std::ops::Range;
+use std::{ops::Range, time::Instant};
+
+// Integer quarter steps keep the clock and the audio queue on the same scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Speed(u8);
+
+impl Speed {
+    pub const NORMAL: Self = Self(4);
+    pub const DOUBLE: Self = Self(8);
+    pub const TRIPLE: Self = Self(12);
+    pub const HOLD: Self = Self(0);
+
+    pub fn adjust(self, steps: i8) -> Self {
+        Self(self.0.saturating_add_signed(steps).min(40))
+    }
+
+    pub fn scale(self, units: u64) -> u64 {
+        units * u64::from(self.0) / 4
+    }
+
+    pub fn factor(self) -> f32 {
+        f32::from(self.0) / 4.0
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Clock {
+    start: Instant,
+    base: u64,
+    speed: Speed,
+}
+
+impl Clock {
+    pub fn new(start: Instant, base: u64, speed: Speed) -> Self {
+        Self { start, base, speed }
+    }
+
+    pub fn position(self, now: Instant) -> u64 {
+        self.base + self.speed.scale((now - self.start).as_micros() as u64)
+    }
+
+    pub fn change_speed(&mut self, now: Instant, speed: Speed) {
+        // Preserve the exact point within the frame, even on long VFR frames.
+        *self = Self::new(now, self.position(now), speed);
+    }
+}
+
+#[test]
+fn quarter_steps_stop_at_both_limits() {
+    let mut speed = Speed::HOLD;
+    assert_eq!(speed.adjust(-1), speed);
+    for step in 1..=40 {
+        speed = speed.adjust(1);
+        assert_eq!(speed.scale(1_000_000), step * 250_000);
+    }
+    assert_eq!(speed.adjust(1), speed);
+    assert_eq!(speed.adjust(-1).factor(), 9.75);
+}
+
+#[test]
+fn speed_changes_preserve_position_and_hold() {
+    use std::time::Duration;
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut clock = Clock::new(start, 123, Speed::DOUBLE);
+    clock.change_speed(at(50), Speed::NORMAL.adjust(-3));
+    assert_eq!(clock.position(at(50)), 100_123);
+    clock.change_speed(at(150), Speed::HOLD);
+    assert_eq!(clock.position(at(5000)), 125_123);
+    clock.change_speed(at(5000), Speed::TRIPLE);
+    assert_eq!(clock.position(at(5010)), 155_123);
+}
 
 #[derive(Default)]
 pub struct Preview {

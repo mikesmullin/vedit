@@ -1,5 +1,6 @@
 use crate::{
     media::Cache,
+    preview::Speed,
     timeline::{Cuts, Window},
     waveform::WIDTH,
 };
@@ -49,6 +50,7 @@ pub struct View<'a> {
     pub window: Window,
     pub at: usize,
     pub playing: bool,
+    pub speed: Speed,
     pub finished: bool,
     pub keep: bool,
     pub cuts: &'a Cuts,
@@ -93,7 +95,9 @@ impl View<'_> {
                 .min(window.span);
             20 + (offset * WIDTH as u64 / window.span) as i32
         };
-        let mode = if self.playing {
+        let mode = if self.playing && self.speed == Speed::HOLD {
+            "HOLD"
+        } else if self.playing {
             "PLAY"
         } else if self.finished || (cache.done && self.at == cache.len()) {
             "END"
@@ -126,6 +130,7 @@ impl View<'_> {
                 &format!("{label}  {}", self.cuts.marks.len()),
             )?;
         }
+        text(c, 682, 592, MINT, &format!("{:.2}x", self.speed.factor()))?;
         text(
             c,
             766,
@@ -218,7 +223,20 @@ impl View<'_> {
                 text(c, left + 5, track - 14, Color::RGB(17, 22, 31), &flag)?;
             }
         }
-        text(c,20,709,WHITE,&format!("SPACE {}  Arrows Step  SHIFT x10  P Preview  R Remove  U Undo  ESC Cancel  S Save  E Export  Q Quit",if self.cuts.pending.is_some(){"End  "}else{"Start"}))?;
+        let mark = if self.cuts.pending.is_some() {
+            "End"
+        } else {
+            "Start"
+        };
+        let controls = if self.playing {
+            "P Pause  1/2/3x  CTRL +/- 0.25x"
+        } else {
+            "P Play  Arrows Step  SHIFT x10"
+        };
+        let help = format!(
+            "SPACE {mark}  ,/. Step  {controls}  R Remove  U Undo  ESC Cancel  S Save  E Export  Q Quit"
+        );
+        text(c, 20, 709, WHITE, &help)?;
         let status: String = self.status.chars().take(63).collect();
         text(c, 20, 733, MINT, &status)?;
         let label = if window.span < duration {
