@@ -16,12 +16,26 @@ impl Cuts {
     pub fn mark(&mut self, at: usize) {
         match self.pending {
             Some(start) if start != at => {
-                self.history.push(Edit::Added);
-                self.marks.push(start.min(at)..start.max(at));
+                self.add_range(start.min(at)..start.max(at));
                 self.pending = None;
             }
             _ => self.pending = Some(at),
         }
+    }
+
+    // The selection remains visible after Space. A second press must not
+    // add a duplicate mark or open a new range at the playhead.
+    pub fn mark_selection(&mut self, range: &Range<usize>) -> bool {
+        if range.is_empty() || self.marks.contains(range) {
+            return false;
+        }
+        self.add_range(range.clone());
+        true
+    }
+
+    fn add_range(&mut self, range: Range<usize>) {
+        self.history.push(Edit::Added);
+        self.marks.push(range);
     }
 
     pub fn remove_at(&mut self, at: usize) -> Option<Range<usize>> {
@@ -73,6 +87,24 @@ impl Cuts {
         }
         result
     }
+}
+
+#[test]
+fn marking_a_selection_is_one_complete_undoable_edit() {
+    let mut cuts = Cuts::default();
+    let selected = 3..8;
+    assert!(!cuts.mark_selection(&(7..7)));
+    assert!(!cuts.undo());
+    assert!(cuts.mark_selection(&selected));
+    assert!(!cuts.mark_selection(&selected));
+    assert_eq!(cuts.pending, None);
+    assert_eq!(cuts.output(20, false), [0..3, 8..20]);
+    assert_eq!(cuts.marks.as_slice(), std::slice::from_ref(&selected));
+    assert!(cuts.undo());
+    assert!(cuts.marks.is_empty());
+    cuts.mark(1);
+    assert!(cuts.mark_selection(&selected));
+    assert_eq!(cuts.pending, Some(1));
 }
 
 #[test]

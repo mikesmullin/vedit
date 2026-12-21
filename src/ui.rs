@@ -10,16 +10,29 @@ use sdl2::{
     render::{ScaleMode, Texture, TextureCreator, WindowCanvas},
     video::WindowContext,
 };
+use std::ops::Range;
 
 pub const WIDTH: u32 = 1024;
 pub const HEIGHT: u32 = 752;
 const PANEL_HEIGHT: u32 = 176;
 const MARGIN: i32 = 20;
+const WAVE_TOP: i32 = 36;
+const TRACK_HEIGHT: u32 = 14;
+
 const AMBER: Color = Color::RGB(255, 198, 90);
+const BLUE: Color = Color::RGB(49, 143, 255);
 const WHITE: Color = Color::RGB(235, 240, 245);
 const MINT: Color = Color::RGB(76, 222, 184);
 const CORAL: Color = Color::RGB(255, 112, 96);
 const MUTED: Color = Color::RGB(157, 171, 191);
+
+fn track_y(audio: bool) -> i32 {
+    if audio {
+        100
+    } else {
+        70
+    }
+}
 
 fn text(c: &mut WindowCanvas, x: i32, y: i32, color: Color, s: &str) -> Result<(), String> {
     let mut points = vec![];
@@ -91,11 +104,62 @@ fn layout(w: u32, h: u32) -> (u32, Rect) {
     (columns, Rect::new(0, (h - height) as i32, w, height))
 }
 
+// Use window coordinates for SDL mouse events. Freeze the time mapping at
+// mouse-down so dragging near a zoomed edge never scrolls under the pointer.
+#[derive(Clone, Copy)]
+pub struct Timeline {
+    bounds: Rect,
+    window: Window,
+}
+
+impl Timeline {
+    pub fn hit((w, h): (u32, u32), window: Window, audio: bool, x: i32, y: i32) -> Option<Self> {
+        if w == 0 || h == 0 || window.span == 0 {
+            return None;
+        }
+        let (width, panel) = layout(w, h);
+        let left = (MARGIN as f64 * w as f64 / width as f64).round() as i32;
+        let row = |v: i32| panel.y() + (v * panel.height() as i32 / PANEL_HEIGHT as i32);
+        let track = track_y(audio);
+        let top = row(if audio { WAVE_TOP } else { track });
+        let bottom = row(track + TRACK_HEIGHT as i32);
+        let bounds = Rect::new(left, top, w - 2 * left as u32, (bottom - top) as u32);
+        bounds
+            .contains_point((x, y))
+            .then_some(Self { bounds, window })
+    }
+
+    pub fn time(self, x: i32) -> u64 {
+        let offset = x.clamp(self.bounds.left(), self.bounds.right()) - self.bounds.left();
+        self.window.start + offset as u64 * self.window.span / self.bounds.width() as u64
+    }
+}
+
 fn fit_frame(width: i32, height: i32, frame_w: u32, frame_h: u32) -> Rect {
     let scale = (width as f64 / frame_w as f64).min(height as f64 / frame_h as f64);
     let w = (frame_w as f64 * scale).round() as i32;
     let h = (frame_h as f64 * scale).round() as i32;
     Rect::new((width - w) / 2, (height - h) / 2, w as u32, h as u32)
+}
+
+#[test]
+fn timeline_clicks_respect_zoom_and_panel_bounds() {
+    let window = Window {
+        start: 250_000,
+        span: 500_000,
+    };
+    let hit = |x, y, audio| Timeline::hit((1024, 752), window, audio, x, y);
+    assert!(hit(512, 575, true).is_none());
+    assert!(hit(512, 709, true).is_none());
+    assert!(hit(19, 680, true).is_none());
+    assert!(hit(512, 620, false).is_none());
+    assert!(hit(512, 650, false).is_some());
+    let track = hit(512, 680, true).unwrap();
+    assert_eq!(track.time(-5), window.start);
+    assert_eq!(track.time(512), 500_000);
+    assert_eq!(track.time(1200), window.end());
+    let wave = Timeline::hit((3840, 2160), window, true, 1920, 1840).unwrap();
+    assert_eq!(wave.time(1920), 500_000);
 }
 
 #[test]
@@ -136,6 +200,7 @@ pub struct View<'a> {
     pub finished: bool,
     pub keep: bool,
     pub cuts: &'a Cuts,
+    pub selection: Option<&'a Range<usize>>,
     pub status: &'a str,
     pub midi: bool,
     pub audio: bool,
@@ -198,6 +263,7 @@ impl View<'_> {
         let loaded = cache.time(cache.len());
         let duration = cache.duration();
         let window = self.window;
+        let pending = self.cuts.pending;
         let mode = if self.playing && self.speed == Speed::HOLD {
             "HOLD"
         } else if self.playing {
@@ -224,7 +290,7 @@ impl View<'_> {
         )?;
         let color = if self.keep { MINT } else { CORAL };
         let label = if self.keep { "KEEP" } else { "REMOVE" };
-        if let Some(start) = self.cuts.pending {
+        if let Some(start) = pending {
             text(
                 c,
                 cuts_x,
@@ -264,9 +330,10 @@ impl View<'_> {
                 }
             ),
         )?;
-        let track = if let Some(wave) = &mut cache.waveform {
+        let track = track_y(cache.waveform.is_some());
+        if let Some(wave) = &mut cache.waveform {
             c.set_draw_color(Color::RGB(17, 22, 31));
-            c.fill_rect(Rect::new(MARGIN, 36, track_width, 60))?;
+            c.fill_rect(Rect::new(MARGIN, WAVE_TOP, track_width, 60))?;
             c.set_draw_color(Color::RGB(63, 81, 100));
             c.fill_rect(Rect::new(MARGIN, 66, track_width, 1))?;
             // Square-root scaling keeps quiet passages visible.
@@ -284,10 +351,7 @@ impl View<'_> {
                 c.set_draw_color(Color::RGB(111, 196, 229));
                 c.fill_rects(&bars)?;
             }
-            100
-        } else {
-            70
-        };
+        }
         let x = |idx| {
             let offset = cache
                 .time(idx)
@@ -296,14 +360,27 @@ impl View<'_> {
             MARGIN + (offset * track_width as u64 / window.span) as i32
         };
         c.set_draw_color(Color::RGB(46, 54, 68));
-        c.fill_rect(Rect::new(MARGIN, track, track_width, 14))?;
+        c.fill_rect(Rect::new(MARGIN, track, track_width, TRACK_HEIGHT))?;
         c.set_draw_color(Color::RGB(85, 102, 124));
         c.fill_rect(Rect::new(
             MARGIN,
             track,
             (x(cache.len()) - MARGIN).max(1) as u32,
-            14,
+            TRACK_HEIGHT,
         ))?;
+        // Keep a blue border visible around any completed cuts in the selection.
+        if let Some(r) = self.selection {
+            if window.contains_range(cache.time(r.start), cache.time(r.end)) {
+                let left = x(r.start);
+                c.set_draw_color(BLUE);
+                c.fill_rect(Rect::new(
+                    left - 2,
+                    track - 3,
+                    (x(r.end) - left).max(1) as u32 + 4,
+                    TRACK_HEIGHT + 6,
+                ))?;
+            }
+        }
         c.set_draw_color(color);
         for r in &self.cuts.marks {
             if !window.contains_range(cache.time(r.start), cache.time(r.end)) {
@@ -313,13 +390,18 @@ impl View<'_> {
                 x(r.start),
                 track,
                 (x(r.end) - x(r.start)).max(1) as u32,
-                14,
+                TRACK_HEIGHT,
             ))?;
         }
-        if let Some(start) = self.cuts.pending {
+        if let Some(start) = pending {
             let (a, b) = (x(start), x(self.at));
             c.set_draw_color(AMBER);
-            c.fill_rect(Rect::new(a.min(b), track, a.abs_diff(b).max(2), 14))?;
+            c.fill_rect(Rect::new(
+                a.min(b),
+                track,
+                a.abs_diff(b).max(2),
+                TRACK_HEIGHT,
+            ))?;
         }
         c.set_draw_color(WHITE);
         c.fill_rect(Rect::new(
@@ -330,7 +412,7 @@ impl View<'_> {
         ))?;
         // At the first mark the range has no width. Draw its flag above
         // the playhead so the start is visible even before the first jog.
-        if let Some(start) = self.cuts.pending {
+        if let Some(start) = pending {
             let time = cache.time(start);
             if (window.start..=window.end()).contains(&time) {
                 let anchor = x(start);
@@ -347,17 +429,23 @@ impl View<'_> {
                 text(c, left + 5, track - 14, Color::RGB(17, 22, 31), &flag)?;
             }
         }
-        let mark = if self.cuts.pending.is_some() {
-            "End"
+        let mark = if let Some(range) = self.selection {
+            if self.cuts.marks.contains(range) {
+                "LMB Clear"
+            } else {
+                "SPACE Mark"
+            }
+        } else if self.cuts.pending.is_some() {
+            "SPACE End"
         } else {
-            "Start"
+            "SPACE Start"
         };
         let controls = if self.playing {
             "P Pause  1-4x  CTRL +/- 0.25x"
         } else {
             "P Play  Arrows Step  SHIFT x10"
         };
-        let help = format!("SPACE {mark}  ,/. Step  {controls}");
+        let help = format!("{mark}  ,/. Step  {controls}");
         let edit = "R Remove  U Undo  ESC Cancel  S Save  E Export  Q Quit";
         let edit_x = right - 9 * edit.len() as i32;
         text(c, MARGIN, 133, WHITE, &help)?;

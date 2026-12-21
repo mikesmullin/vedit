@@ -17,13 +17,15 @@ use audio::Sound;
 use media::{Cache, Source};
 use preview::{Clock, Speed};
 use sdl2::{
-    event::Event,
+    event::{Event, WindowEvent},
     keyboard::{Keycode as K, Mod},
+    mouse::MouseButton,
     pixels::PixelFormatEnum,
 };
 use session::Session;
 use std::{
     env,
+    ops::Range,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
@@ -36,9 +38,14 @@ enum Action {
     Jog(i32),
     Step(i32),
     Jump(usize),
+    Press(i32, i32),
+    Drag(i32),
+    Release(i32),
+    CancelDrag,
     SetSpeed(Speed),
     AdjustSpeed(i8),
     Zoom(i32),
+    Space,
     Mark,
     Play,
     Undo,
@@ -47,6 +54,49 @@ enum Action {
     Save,
     Export,
     Quit,
+}
+
+struct Drag {
+    timeline: ui::Timeline,
+    origin: i32,
+    start: usize,
+    brushing: bool,
+}
+
+impl Drag {
+    fn scrub(&mut self, x: i32) -> Option<u64> {
+        // Ignore small hand movements on a click. Once a drag starts, follow
+        // every pixel, including a return to the original position.
+        self.brushing |= x.abs_diff(self.origin) >= 3;
+        self.brushing.then(|| self.timeline.time(x))
+    }
+
+    fn selection(&self, at: usize) -> Option<Range<usize>> {
+        (self.brushing && self.start != at).then(|| self.start.min(at)..self.start.max(at))
+    }
+}
+
+#[test]
+fn click_jitter_and_drag_reversal() {
+    let window = timeline::Window {
+        start: 1_000_000,
+        span: 4_000_000,
+    };
+    let timeline = ui::Timeline::hit((1024, 752), window, true, 512, 650).unwrap();
+    let mut drag = Drag {
+        timeline,
+        origin: 512,
+        start: 90,
+        brushing: false,
+    };
+    assert_eq!(drag.scrub(513), None);
+    assert_eq!(drag.selection(91), None);
+    assert_eq!(drag.scrub(758), Some(4_000_000));
+    assert_eq!(drag.selection(120), Some(90..120));
+    assert_eq!(drag.scrub(512), Some(3_000_000));
+    assert_eq!(drag.selection(90), None);
+    assert_eq!(drag.scrub(266), Some(2_000_000));
+    assert_eq!(drag.selection(60), Some(60..90));
 }
 
 fn wheel_action(steps: i32, mods: Mod, frames: i32) -> Action {
@@ -95,7 +145,7 @@ fn key(k: K, mods: Mod, repeat: bool) -> Option<Action> {
         K::Kp9 => Action::Jump(9),
         K::Home => Action::Jog(i32::MIN),
         K::End => Action::Jog(i32::MAX),
-        K::Space => Action::Mark,
+        K::Space => Action::Space,
         K::P | K::Return => Action::Play,
         K::R => Action::Remove,
         K::U | K::Backspace => Action::Undo,
@@ -272,6 +322,8 @@ fn main() -> Result<()> {
     let mut zoom = timeline::Zoom::default();
     let mut next_wave = Instant::now();
     let mut jog = None;
+    let mut drag: Option<Drag> = None;
+    let mut selection: Option<Range<usize>> = None;
     let mut last_grain = None::<Instant>;
     loop {
         let connected = audio.as_ref().is_some_and(Sound::connected);
@@ -343,7 +395,31 @@ fn main() -> Result<()> {
         for event in events.poll_iter() {
             match event {
                 Event::Quit { .. } => actions.push(Action::Quit),
+                Event::Window {
+                    win_event: WindowEvent::FocusLost | WindowEvent::SizeChanged(..),
+                    ..
+                } => {
+                    actions.push(Action::CancelDrag);
+                }
                 Event::Window { .. } => dirty = true,
+                Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    actions.push(Action::Press(x, y));
+                }
+                Event::MouseMotion { mousestate, x, .. } if mousestate.left() => {
+                    actions.push(Action::Drag(x));
+                }
+                Event::MouseButtonUp {
+                    mouse_btn: MouseButton::Left,
+                    x,
+                    ..
+                } => {
+                    actions.push(Action::Release(x));
+                }
                 Event::MouseWheel { y, direction, .. } if y != 0 => {
                     let steps = if direction == sdl2::mouse::MouseWheelDirection::Flipped {
                         -y
@@ -372,9 +448,19 @@ fn main() -> Result<()> {
         let mut edited = false;
         let mut starting = false;
         for action in actions {
-            dirty = true;
             if resume.is_some() && action != Action::Quit {
                 continue;
+            }
+            let pointer_update = matches!(action, Action::Drag(_) | Action::Release(_));
+            dirty |= !pointer_update || drag.is_some();
+            if drag.is_some() && !pointer_update {
+                if action == Action::Space {
+                    continue;
+                }
+                drag = None;
+                if action == Action::Cancel {
+                    continue;
+                }
             }
             match action {
                 Action::Quit => {
@@ -386,6 +472,49 @@ fn main() -> Result<()> {
                 Action::Zoom(steps) => zoom.update(steps, cache.time(at), cache.duration()),
                 Action::SetSpeed(preset) => speed = preset,
                 Action::AdjustSpeed(steps) => speed = speed.adjust(steps),
+                Action::Press(x, y) if cache.len() > 0 => {
+                    // A left click anywhere dismisses the selection, even outside the track.
+                    selection = None;
+                    let Some(timeline) = ui::Timeline::hit(
+                        canvas.window().size(),
+                        zoom.window,
+                        cache.waveform.is_some(),
+                        x,
+                        y,
+                    ) else {
+                        continue;
+                    };
+                    let start = cache.at(timeline.time(x)).min(cache.len() - 1);
+                    drag = Some(Drag {
+                        timeline,
+                        origin: x,
+                        start,
+                        brushing: false,
+                    });
+                    finished = false;
+                    jog = Some(start < at);
+                    at = start;
+                }
+                Action::Drag(x) | Action::Release(x) => {
+                    let Some(d) = &mut drag else { continue };
+                    if let Some(time) = d.scrub(x) {
+                        finished = false;
+                        if playing.take().is_some() {
+                            if let Some(a) = &mut audio {
+                                a.stop();
+                            }
+                        }
+                        let target = cache.at(time);
+                        if target != at {
+                            jog = Some(target < at);
+                            at = target;
+                        }
+                    }
+                    if matches!(action, Action::Release(_)) {
+                        selection = d.selection(at);
+                        drag = None;
+                    }
+                }
                 Action::Jump(digit) if cache.len() > 0 => {
                     let target = jump_frame(cache.len(), digit);
                     finished = false;
@@ -419,7 +548,12 @@ fn main() -> Result<()> {
                         playing = Some(Clock::new(now, 0, speed));
                     }
                 }
-                Action::Mark if cache.len() > 0 => {
+                Action::Space | Action::Mark if cache.len() > 0 => {
+                    if let (Action::Space, Some(range)) = (action, &selection) {
+                        edited |= cuts.mark_selection(range);
+                        status = format!("Marked F {} to F {}.", range.start, range.end);
+                        continue;
+                    }
                     cuts.mark(at);
                     status = if let Some(start) = cuts.pending {
                         format!("Start set at F {start}. Jog, then press Space to finish.")
@@ -527,7 +661,9 @@ fn main() -> Result<()> {
                 speed,
             )?;
         }
-        zoom.update(0, cache.time(at), cache.duration());
+        if drag.is_none() {
+            zoom.update(0, cache.time(at), cache.duration());
+        }
         let window = zoom.window;
         let changed = previous_window != window;
         dirty |= changed;
@@ -566,6 +702,7 @@ fn main() -> Result<()> {
             }
         }
         if dirty {
+            let brush = drag.as_ref().and_then(|d| d.selection(at));
             ui::View {
                 window,
                 at,
@@ -574,8 +711,11 @@ fn main() -> Result<()> {
                 finished,
                 keep,
                 cuts: &cuts,
+                selection: brush.as_ref().or(selection.as_ref()),
                 status: if export.is_some() {
                     "Exporting..."
+                } else if brush.is_some() {
+                    "Release to select. Press Space afterward to mark the range."
                 } else {
                     &status
                 },

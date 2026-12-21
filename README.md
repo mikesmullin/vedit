@@ -44,6 +44,10 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 | Jump to the start or end of available footage | Home / End | |
 | Jump to the first or last picture | Numpad 0 / 9 | |
 | Jump to 1/9 through 8/9 of the available frames | Numpad 1–8 | |
+| Seek while keeping the current playback state | Left-click the waveform or timeline | |
+| Pause, scrub, and select a range in blue | Left-drag the waveform or timeline | |
+| Mark both ends of the blue selection | Space | |
+| Clear the blue selection | Left-click anywhere | |
 | Begin or finish a range | Space | Cue on either deck |
 | Preview or pause | P or Enter | Play on either deck |
 | Set preview speed to 1×, 2×, 3×, or 4× | Top-row 1–4 | |
@@ -59,6 +63,10 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 **Preview speed** starts at 1× and stays selected across pauses. The header shows the current speed. Ctrl + − and Ctrl + + stop at 0× and 10× without wrapping. Ctrl + = also speeds up playback. At 0×, **HOLD** freezes the picture and silences the audio. Raise the speed to continue. Speed changes affect only preview playback and leave the exported video unchanged.
 
 **Numpad jumps** use the number of source frames cached so far. For keys 1–8, VEdit rounds `frame_count × digit / 9` down to a whole frame. For example, with 900 frames, Numpad 6 jumps to frame 600 and Numpad 9 jumps to frame 899.
+
+**Mouse selection** works in either direction. Click to seek and continue at the current speed if playing. Drag to pause and preview the frame under the pointer. Release to leave a blue selection on the timeline. The selection alone has no effect on playback, saved cuts, or export.
+
+Press **Space** once to mark both ends of the selection. The earlier frame is included and the later frame is excluded. The blue outline stays visible until you left-click anywhere. Clearing it leaves the cut in place. Press **U** to undo the cut. With no selection, Space starts or finishes a range as usual.
 
 **Paused jogging** plays a short audio snippet from each frame, reversed when you jog backward. **Jogging during playback** seeks and continues playing forward. If you land in a section omitted from the preview, playback advances to the next retained section.
 

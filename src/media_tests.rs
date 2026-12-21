@@ -180,6 +180,14 @@ fn silent_variable_rate() -> Result<()> {
     assert!(cache.waveform.is_none());
     assert_eq!(cache.len(), 8);
     assert_eq!(cache.time(3), 400000);
+    // The missing frame at 300 ms extends frame 2 until 400 ms.
+    let window = crate::timeline::Window {
+        start: 200_000,
+        span: 500_000,
+    };
+    let track = crate::ui::Timeline::hit((1024, 752), window, false, 266, 650).unwrap();
+    assert_eq!(cache.at(track.time(266)), 2);
+    assert_eq!(cache.at(track.time(512)), 3);
     cache
         .export(&[1..4, 5..8], output.clone())?
         .join()
