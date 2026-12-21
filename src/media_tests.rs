@@ -110,11 +110,11 @@ fn cache_and_splice() -> Result<()> {
         thread::sleep(Duration::from_millis(1));
     }
     // Sound, silence, sound in the exported clip.
-    assert!(
-        wave.visible(window)[164] > 500
-            && wave.visible(window)[492] < 50
-            && wave.visible(window)[820] > 500
-    );
+    for width in [984, 2560] {
+        let peaks = wave.visible(window, width);
+        assert_eq!(peaks.len(), width);
+        assert!(peaks[width / 6] > 500 && peaks[width / 2] < 50 && peaks[5 * width / 6] > 500);
+    }
     use std::io::Read;
     let mut bytes = vec![];
     result.pcm.as_mut().unwrap().read_to_end(&mut bytes)?;

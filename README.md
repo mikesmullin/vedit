@@ -64,6 +64,8 @@ You can mark either direction. Overlapping ranges merge during preview and expor
 
 Hold **Ctrl** to zoom without moving the playhead. One mousewheel tick, ten left-wheel ticks, or a hundred right-wheel ticks double the magnification. At maximum zoom, the timeline shows half a second or the entire clip if shorter. The view follows the playhead near either edge.
 
+Resize the window to spread the timeline and waveform across its full width. The visible time range stays the same. VEdit scales the cached preview to fit above the controls, keeping the whole picture visible at its original aspect ratio.
+
 ## Choose what to export
 
 By default, VEdit removes marked sections. Use `--keep` to assemble just the marked sections in source order. The header shows **REMOVE** or **KEEP**. The waveform and timeline always show the source, so you can revisit any edit.

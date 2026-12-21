@@ -226,13 +226,13 @@ fn main() -> Result<()> {
     let video = sdl.video().map_err(anyhow::Error::msg)?;
     let title = format!("VEdit | {}", cache.source.path.display());
     let window = video
-        .window(&title, 1024, ui::HEIGHT)
+        .window(&title, ui::WIDTH, ui::HEIGHT)
         .position_centered()
         .resizable()
         .build()?;
     let mut canvas = window.into_canvas().build()?;
-    canvas.set_logical_size(1024, ui::HEIGHT)?;
     let creator = canvas.texture_creator();
+    let mut panel = ui::Panel::new(&creator);
     let mut texture = None;
     let mut displayed = None;
     let mut events = sdl.event_pump().map_err(anyhow::Error::msg)?;
@@ -579,7 +579,7 @@ fn main() -> Result<()> {
                 midi: midi.is_some(),
                 audio: audible,
             }
-            .draw(&mut canvas, texture.as_ref(), &cache)
+            .draw(&mut canvas, texture.as_ref(), &mut panel, &mut cache)
             .map_err(anyhow::Error::msg)?;
             updated = Instant::now();
             dirty = false;

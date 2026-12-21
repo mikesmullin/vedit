@@ -6,13 +6,15 @@ use std::{
     thread,
 };
 
-pub const WIDTH: usize = 984;
-type Peaks = [u16; WIDTH];
+#[cfg(test)]
+const WIDTH: usize = 984;
 
 pub struct Waveform {
     request: Sender<()>,
     updates: Receiver<(usize, Vec<u16>)>,
     envelope: Envelope,
+    window: Option<Window>,
+    columns: Vec<u16>,
 }
 
 impl Waveform {
@@ -44,6 +46,8 @@ impl Waveform {
             request,
             updates,
             envelope: Envelope::new(),
+            window: None,
+            columns: Vec::new(),
         }
     }
 
@@ -51,14 +55,21 @@ impl Waveform {
         let _ = self.request.send(());
     }
 
-    pub fn visible(&self, window: Window) -> Peaks {
-        self.envelope.columns(window)
+    // Playback moves the playhead on every frame, but usually leaves the
+    // waveform unchanged. Only project the peaks again on pan, zoom or resize.
+    pub fn visible(&mut self, window: Window, width: usize) -> &[u16] {
+        if self.window != Some(window) || self.columns.len() != width {
+            self.columns = self.envelope.columns(window, width);
+            self.window = Some(window);
+        }
+        &self.columns
     }
 
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         for (position, peaks) in self.updates.try_iter() {
             self.envelope.append(position, &peaks);
+            self.window = None;
             changed = true;
         }
         changed
@@ -66,7 +77,6 @@ impl Waveform {
 }
 
 // One peak per 16 stereo samples, plus progressively coarser levels.
-// A half-second window still has more detail than the display has pixels.
 const BLOCK: u64 = 16;
 const GROUP: u64 = 8;
 
@@ -111,7 +121,7 @@ impl Envelope {
         self.levels[0].extend_from_slice(peaks);
         // Recompute only newly appended blocks and the previous partial tail.
         let mut level = 0;
-        while self.levels[level].len() > WIDTH * GROUP as usize {
+        while self.levels[level].len() > GROUP as usize {
             if self.levels.len() == level + 1 {
                 self.levels.push(vec![]);
             }
@@ -128,24 +138,26 @@ impl Envelope {
         }
     }
 
-    fn columns(&self, window: Window) -> Peaks {
+    fn columns(&self, window: Window, width: usize) -> Vec<u16> {
         let start = sample(window.start);
         let length = sample(window.span).max(1);
         let mut level = 0;
         let mut block = BLOCK;
-        while level + 1 < self.levels.len() && block * GROUP * WIDTH as u64 * 2 <= length {
+        while level + 1 < self.levels.len() && block * GROUP * width as u64 * 2 <= length {
             level += 1;
             block *= GROUP;
         }
-        let mut columns = [0u16; WIDTH];
-        let first = start / block;
-        for (i, &peak) in self.levels[level].iter().enumerate().skip(first as usize) {
-            let pos = (i as u64 * block).saturating_sub(start);
-            if pos >= length {
-                break;
+        let mut columns = vec![0u16; width];
+        let peaks = &self.levels[level];
+        // A peak can cover several columns on a wide, deeply zoomed timeline.
+        for (x, column) in columns.iter_mut().enumerate() {
+            let from = start + x as u64 * length / width as u64;
+            let to = start + (x + 1) as u64 * length / width as u64;
+            let first = (from / block) as usize;
+            let end = (to.max(from + 1).div_ceil(block) as usize).min(peaks.len());
+            if first < end {
+                *column = *peaks[first..end].iter().max().unwrap();
             }
-            let x = (pos * WIDTH as u64 / length) as usize;
-            columns[x] = columns[x].max(peak);
         }
         columns
     }
@@ -161,29 +173,53 @@ fn progressive_stereo_peaks() -> io::Result<()> {
     file.write_all(&vec![0; 4 * 23999])?;
     let from = envelope.levels[0].len().saturating_sub(1);
     envelope.append(from, &scan(&mut reader, from)?);
-    let first = envelope.columns(Window {
-        start: 0,
-        span: 1_000_000,
-    });
+    let first = envelope.columns(
+        Window {
+            start: 0,
+            span: 1_000_000,
+        },
+        WIDTH,
+    );
     assert_eq!(first[0], 32768);
     assert_eq!(first[WIDTH / 2], 0);
     file.write_all(&[255, 127, 0, 0])?;
     file.write_all(&vec![0; 4 * 23999])?;
     let from = envelope.levels[0].len().saturating_sub(1);
     envelope.append(from, &scan(&mut reader, from)?);
-    let second = envelope.columns(Window {
-        start: 0,
-        span: 1_000_000,
-    });
+    let second = envelope.columns(
+        Window {
+            start: 0,
+            span: 1_000_000,
+        },
+        WIDTH,
+    );
     assert_eq!(second[0], 32768);
     assert_eq!(second[WIDTH / 2], 32767);
-    let zoomed = envelope.columns(Window {
-        start: 250_000,
-        span: 500_000,
-    });
+    let zoomed = envelope.columns(
+        Window {
+            start: 250_000,
+            span: 500_000,
+        },
+        WIDTH,
+    );
     assert_eq!(zoomed[0], 0);
     assert_eq!(zoomed[WIDTH / 2], 32767);
     Ok(())
+}
+
+#[test]
+fn wide_zoom_fills_columns_between_peaks() {
+    let mut envelope = Envelope::new();
+    let mut data = vec![500; 1500];
+    data[750] = 30000;
+    envelope.append(0, &data);
+    let window = Window {
+        start: 0,
+        span: 500_000,
+    };
+    let columns = envelope.columns(window, 4500);
+    assert_eq!(&columns[2249..2254], &[500, 30000, 30000, 30000, 500]);
+    assert!(!columns.contains(&0));
 }
 
 #[test]
@@ -194,15 +230,21 @@ fn zoom_separates_peaks_inside_one_overview_pixel() {
     data[90_000] = 10000;
     data[90_060] = 30000;
     envelope.append(0, &data);
-    let overview = envelope.columns(Window {
-        start: 0,
-        span: 60_000_000,
-    });
+    let overview = envelope.columns(
+        Window {
+            start: 0,
+            span: 60_000_000,
+        },
+        WIDTH,
+    );
     assert_eq!(overview[WIDTH / 2], 30000);
-    let detail = envelope.columns(Window {
-        start: 29_750_000,
-        span: 500_000,
-    });
+    let detail = envelope.columns(
+        Window {
+            start: 29_750_000,
+            span: 500_000,
+        },
+        WIDTH,
+    );
     assert_eq!(detail[WIDTH / 2], 10000);
     assert_eq!(detail[WIDTH / 2 + 39], 30000);
 }
